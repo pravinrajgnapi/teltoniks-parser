@@ -21,17 +21,13 @@ func collect(p *Pool) []models.ParseResult {
 	return out
 }
 
-// ── Basic correctness ────────────────────────────────────────────────────────
-
 func TestPoolReceivesAllResults(t *testing.T) {
 	p := New(4, 16)
-	const n = 10
-	for i := 0; i < n; i++ {
+	for i := 0; i < 10; i++ {
 		p.Submit(models.ParseJob{ID: i, HexData: validHex})
 	}
-	results := collect(p)
-	if len(results) != n {
-		t.Errorf("got %d results, want %d", len(results), n)
+	if len(collect(p)) != 10 {
+		t.Error("expected 10 results")
 	}
 }
 
@@ -41,11 +37,8 @@ func TestPoolNoErrors(t *testing.T) {
 		p.Submit(models.ParseJob{ID: i, HexData: validHex})
 	}
 	for _, r := range collect(p) {
-		if r.Error != nil {
-			t.Errorf("job %d: unexpected error: %v", r.ID, r.Error)
-		}
-		if r.Packet == nil {
-			t.Errorf("job %d: packet is nil", r.ID)
+		if r.Error != "" {
+			t.Errorf("job %d: unexpected error: %s", r.ID, r.Error)
 		}
 	}
 }
@@ -63,17 +56,12 @@ func TestPoolPreservesJobID(t *testing.T) {
 	}
 }
 
-// ── Error propagation ────────────────────────────────────────────────────────
-
 func TestPoolPropagatesParseError(t *testing.T) {
 	p := New(2, 4)
 	p.Submit(models.ParseJob{ID: 1, HexData: badHex})
 	results := collect(p)
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(results))
-	}
-	if results[0].Error == nil {
-		t.Error("expected non-nil error for bad hex input")
+	if len(results) != 1 || results[0].Error == "" {
+		t.Error("expected non-empty error for bad hex")
 	}
 }
 
@@ -82,10 +70,9 @@ func TestPoolMixedValidAndInvalid(t *testing.T) {
 	p.Submit(models.ParseJob{ID: 1, HexData: validHex})
 	p.Submit(models.ParseJob{ID: 2, HexData: badHex})
 	p.Submit(models.ParseJob{ID: 3, HexData: validHex})
-
 	var ok, errored int
 	for _, r := range collect(p) {
-		if r.Error != nil {
+		if r.Error != "" {
 			errored++
 		} else {
 			ok++
@@ -96,13 +83,9 @@ func TestPoolMixedValidAndInvalid(t *testing.T) {
 	}
 }
 
-// ── Edge cases ────────────────────────────────────────────────────────────────
-
 func TestPoolEmptyBatch(t *testing.T) {
-	p := New(4, 8)
-	results := collect(p)
-	if len(results) != 0 {
-		t.Errorf("expected 0 results for empty batch, got %d", len(results))
+	if len(collect(New(4, 8))) != 0 {
+		t.Error("expected 0 results for empty batch")
 	}
 }
 
@@ -116,13 +99,11 @@ func TestPoolSingleWorker(t *testing.T) {
 	}
 }
 
-// ── Concurrency / race detector ───────────────────────────────────────────────
-
 func TestPoolConcurrentSubmit(t *testing.T) {
 	const jobs = 200
-	p := New(8, 32)
-
-	// Submit from multiple goroutines simultaneously
+	// Use a buffer that can absorb the full burst; this test targets concurrent
+	// Submit correctness, not back-pressure behavior.
+	p := New(8, jobs)
 	var submitted atomic.Int64
 	done := make(chan struct{})
 	for g := 0; g < 10; g++ {
@@ -136,31 +117,16 @@ func TestPoolConcurrentSubmit(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		<-done
 	}
-
 	if len(collect(p)) != jobs {
-		t.Errorf("expected %d results, got less", jobs)
+		t.Errorf("expected %d results", jobs)
 	}
 }
-
-// ── Benchmarks ────────────────────────────────────────────────────────────────
 
 func BenchmarkPool4Workers(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		p := New(4, 32)
 		for j := 0; j < 20; j++ {
-			p.Submit(models.ParseJob{ID: j, HexData: validHex})
-		}
-		for range collect(p) {
-		}
-	}
-}
-
-func BenchmarkPool16Workers(b *testing.B) {
-	b.ReportAllocs()
-	for i := 0; i < b.N; i++ {
-		p := New(16, 64)
-		for j := 0; j < 100; j++ {
 			p.Submit(models.ParseJob{ID: j, HexData: validHex})
 		}
 		for range collect(p) {

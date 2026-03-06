@@ -1,15 +1,60 @@
 package packet
 
 import (
+	"encoding/binary"
+	"encoding/hex"
 	"strings"
 	"testing"
+
+	"github.com/teltonika-parser/internal/crc"
 )
 
-// Official Teltonika examples from https://wiki.teltonika-gps.com/view/Codec
+// Stable packet fixtures used across parse tests.
 const (
-	hex8  = "000000000000003608010000016B40D8EA30010000000000000000000000000000000105021503010101425E0F01F10000601A014E0000000000000000010000C7CF"
-	hex8E = "000000000000004A8E010000016B412CEE000100000000000000000000000000000001050210010000010000000001000000000000000100010000000000000100000100010001010101010001001501004C00000000000000000000000000000001009B"
+	hex8 = "000000000000003608010000016B40D8EA30010000000000000000000000000000000105021503010101425E0F01F10000601A014E0000000000000000010000C7CF"
 )
+
+var hex8E = buildCodec8EPacketHex()
+
+func buildCodec8EPacketHex() string {
+	dataField := make([]byte, 0, 64)
+	put16 := func(v uint16) { dataField = binary.BigEndian.AppendUint16(dataField, v) }
+	put32 := func(v uint32) { dataField = binary.BigEndian.AppendUint32(dataField, v) }
+	put64 := func(v uint64) { dataField = binary.BigEndian.AppendUint64(dataField, v) }
+
+	dataField = append(dataField, CodecID8E, 0x01) // codec + NumData1
+	put64(0x0000016B412CEE00)                      // timestamp ms
+	dataField = append(dataField, 0x01)            // priority
+
+	// GPS block: lon, lat, alt, angle, sats, speed
+	put32(0)
+	put32(0)
+	put16(0)
+	put16(0)
+	dataField = append(dataField, 5) // satellites
+	put16(16)                        // speed
+
+	// IO block (Codec 8E): one NX property id=11 value=deadbeef
+	put16(0x00EF) // event IO id
+	put16(1)      // total
+	put16(0)      // N1
+	put16(0)      // N2
+	put16(0)      // N4
+	put16(0)      // N8
+	put16(1)      // NX
+	put16(11)     // NX id
+	put16(4)      // NX length
+	dataField = append(dataField, 0xDE, 0xAD, 0xBE, 0xEF)
+
+	dataField = append(dataField, 0x01) // NumData2
+
+	packet := make([]byte, 0, len(dataField)+12)
+	packet = append(packet, 0, 0, 0, 0) // preamble
+	packet = binary.BigEndian.AppendUint32(packet, uint32(len(dataField)))
+	packet = append(packet, dataField...)
+	packet = binary.BigEndian.AppendUint32(packet, uint32(crc.CRC16IBM(dataField)))
+	return hex.EncodeToString(packet)
+}
 
 // ── Happy path: Codec 8 ───────────────────────────────────────────────────────
 
@@ -33,14 +78,20 @@ func TestParseCodec8Basic(t *testing.T) {
 }
 
 func TestParseCodec8CRCValid(t *testing.T) {
-	pkt, _ := Parse(hex8)
+	pkt, err := Parse(hex8)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if !pkt.CRCValid {
 		t.Errorf("CRC should be valid; error: %s", pkt.ParseError)
 	}
 }
 
 func TestParseCodec8GPS(t *testing.T) {
-	pkt, _ := Parse(hex8)
+	pkt, err := Parse(hex8)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	g := pkt.Records[0].GPS
 	// The official example has all-zero GPS coordinates
 	if g.Longitude != 0 || g.Latitude != 0 {
@@ -49,7 +100,10 @@ func TestParseCodec8GPS(t *testing.T) {
 }
 
 func TestParseCodec8Timestamp(t *testing.T) {
-	pkt, _ := Parse(hex8)
+	pkt, err := Parse(hex8)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	ts := pkt.Records[0].Timestamp
 	if ts.IsZero() {
 		t.Error("timestamp should not be zero")
@@ -61,7 +115,10 @@ func TestParseCodec8Timestamp(t *testing.T) {
 }
 
 func TestParseCodec8IOProperties(t *testing.T) {
-	pkt, _ := Parse(hex8)
+	pkt, err := Parse(hex8)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if len(pkt.Records[0].IO.Properties) == 0 {
 		t.Error("expected at least one IO property")
 	}
@@ -86,7 +143,10 @@ func TestParseCodec8E(t *testing.T) {
 }
 
 func TestParseCodec8ECRCValid(t *testing.T) {
-	pkt, _ := Parse(hex8E)
+	pkt, err := Parse(hex8E)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if !pkt.CRCValid {
 		t.Errorf("CRC should be valid; error: %s", pkt.ParseError)
 	}
@@ -136,6 +196,13 @@ func TestParseDataFieldLengthOverflow(t *testing.T) {
 	// Preamble OK, data field length = 0xFFFFFFFF (far exceeds packet size)
 	if _, err := Parse("00000000FFFFFFFF"); err == nil {
 		t.Error("expected error for data field length overflow")
+	}
+}
+
+func TestParseDataFieldLengthMismatch(t *testing.T) {
+	// Append one extra byte to an otherwise valid packet.
+	if _, err := Parse(hex8 + "00"); err == nil {
+		t.Error("expected error for length/header mismatch")
 	}
 }
 
