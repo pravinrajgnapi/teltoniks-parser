@@ -27,10 +27,10 @@ func TestCRC16IBMSingleByte(t *testing.T) {
 }
 
 func TestCRC16IBMAllZeros(t *testing.T) {
-	// All-zero input must not return 0x0000 (confirms polynomial is applied)
+	// With an initial value of 0x0000, an all-zero message remains 0x0000.
 	got := CRC16IBM(make([]byte, 4))
-	if got == 0x0000 {
-		t.Errorf("all-zeros CRC unexpectedly returned 0x0000")
+	if got != 0x0000 {
+		t.Errorf("got 0x%04X, want 0x0000", got)
 	}
 }
 

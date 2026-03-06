@@ -56,8 +56,29 @@ type ParseJob struct {
 }
 
 // ParseResult is the output from a worker goroutine after parsing one job.
+// IMEI is populated by the TCP server from the device login handshake.
+// It is empty in terminal/file mode.
 type ParseResult struct {
+	ID     int           `json:"id"`
+	IMEI   string        `json:"imei,omitempty"`
+	Packet *ParsedPacket `json:"packet,omitempty"`
+	Error  string        `json:"error,omitempty"`
+}
+
+// ParseResultInternal is used inside the worker pool pipeline where we need
+// to carry a real error value before serialising it to ParseResult.
+type ParseResultInternal struct {
 	ID     int
+	IMEI   string
 	Packet *ParsedPacket
-	Error  error
+	Err    error
+}
+
+// ToParseResult converts an internal result to the JSON-serialisable form.
+func (r ParseResultInternal) ToParseResult() ParseResult {
+	res := ParseResult{ID: r.ID, IMEI: r.IMEI, Packet: r.Packet}
+	if r.Err != nil {
+		res.Error = r.Err.Error()
+	}
+	return res
 }

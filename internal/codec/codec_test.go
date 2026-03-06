@@ -15,12 +15,13 @@ import (
 //   - totalCount (1 byte)
 //   - 4 size groups: each a 1-byte count + (id + value) pairs
 func buildCodec8IO(eventID uint8, props8 [][2]uint8) []byte {
-	// eventID + totalCount + 4 group-count bytes + N*(id+val) pairs
+	// eventID + totalCount + N1 + N1 pairs + N2 + N4 + N8
 	total := uint8(len(props8))
-	buf := []byte{eventID, total, uint8(len(props8)), 0, 0, 0, 0} // size-1 group only
+	buf := []byte{eventID, total, uint8(len(props8))}
 	for _, p := range props8 {
 		buf = append(buf, p[0], p[1]) // id, value
 	}
+	buf = append(buf, 0, 0, 0) // N2, N4, N8
 	return buf
 }
 
@@ -85,7 +86,10 @@ func TestCodec8UnknownIDFallback(t *testing.T) {
 	r := reader.Acquire(data)
 	defer r.Release()
 
-	io, _ := ParseIOCodec8(r)
+	io, err := ParseIOCodec8(r)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if !strings.HasPrefix(io.Properties[0].Name, "IO_ID_") {
 		t.Errorf("expected fallback name, got %q", io.Properties[0].Name)
 	}
@@ -134,14 +138,14 @@ func buildCodec8EIO(eventID uint16, nxID uint16, nxData []byte) []byte {
 	buf := make([]byte, 0, 64)
 	put16 := func(v uint16) { buf = binary.BigEndian.AppendUint16(buf, v) }
 
-	put16(eventID)         // event IO id
-	put16(1)               // total count (1 NX prop)
-	put16(0)               // N1 count (size-1 group)
-	put16(0)               // N2 count (size-2 group)
-	put16(0)               // N4 count (size-4 group)
-	put16(0)               // N8 count (size-8 group)
-	put16(1)               // NX count = 1
-	put16(nxID)            // NX id
+	put16(eventID)             // event IO id
+	put16(1)                   // total count (1 NX prop)
+	put16(0)                   // N1 count (size-1 group)
+	put16(0)                   // N2 count (size-2 group)
+	put16(0)                   // N4 count (size-4 group)
+	put16(0)                   // N8 count (size-8 group)
+	put16(1)                   // NX count = 1
+	put16(nxID)                // NX id
 	put16(uint16(len(nxData))) // NX length
 	buf = append(buf, nxData...)
 	return buf
@@ -210,15 +214,15 @@ func TestCodec8ETruncatedAtEventID(t *testing.T) {
 func TestCodec8ETruncatedNXPayload(t *testing.T) {
 	buf := make([]byte, 0, 20)
 	put16 := func(v uint16) { buf = binary.BigEndian.AppendUint16(buf, v) }
-	put16(0) // event ID
-	put16(1) // total
-	put16(0) // N1
-	put16(0) // N2
-	put16(0) // N4
-	put16(0) // N8
-	put16(1) // NX count = 1
-	put16(9) // NX id
-	put16(4) // NX length = 4
+	put16(0)                      // event ID
+	put16(1)                      // total
+	put16(0)                      // N1
+	put16(0)                      // N2
+	put16(0)                      // N4
+	put16(0)                      // N8
+	put16(1)                      // NX count = 1
+	put16(9)                      // NX id
+	put16(4)                      // NX length = 4
 	buf = append(buf, 0xAA, 0xBB) // only 2 of the 4 promised bytes
 
 	r := reader.Acquire(buf)

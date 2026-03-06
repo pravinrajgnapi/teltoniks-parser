@@ -19,7 +19,19 @@ const (
 	CodecID8E byte = 0x8E
 )
 
-// Parse decodes a full Codec 8 or Codec 8E packet from a hex string.
+// Parse decodes a Codec 8 / 8E packet from a hex string (terminal / file mode).
+// It is a thin wrapper around ParseBytes that handles the hex decoding step.
+func Parse(rawHex string) (*models.ParsedPacket, error) {
+	rawHex = strings.TrimSpace(rawHex)
+	data, err := hex.DecodeString(rawHex)
+	if err != nil {
+		return nil, fmt.Errorf("invalid hex: %w", err)
+	}
+	return ParseBytes(data)
+}
+
+// ParseBytes decodes a Codec 8 / 8E packet from a raw byte slice.
+// Used by the TCP server which receives binary data directly from the device.
 //
 // Packet layout:
 //
@@ -30,12 +42,7 @@ const (
 //	AVL records      variable
 //	NumData2         uint8   (1) — must equal NumData1
 //	CRC-16/IBM       uint32  (4) — computed over the data field
-func Parse(rawHex string) (*models.ParsedPacket, error) {
-	data, err := decodeHex(rawHex)
-	if err != nil {
-		return nil, err
-	}
-
+func ParseBytes(data []byte) (*models.ParsedPacket, error) {
 	r := reader.Acquire(data)
 	defer r.Release()
 
@@ -86,15 +93,6 @@ func Parse(rawHex string) (*models.ParsedPacket, error) {
 
 // ── internal helpers ─────────────────────────────────────────────────────────
 
-func decodeHex(rawHex string) ([]byte, error) {
-	rawHex = strings.TrimSpace(rawHex)
-	data, err := hex.DecodeString(rawHex)
-	if err != nil {
-		return nil, fmt.Errorf("invalid hex: %w", err)
-	}
-	return data, nil
-}
-
 func parsePreamble(r *reader.Reader) error {
 	p, err := r.ReadUint32()
 	if err != nil {
@@ -106,8 +104,6 @@ func parsePreamble(r *reader.Reader) error {
 	return nil
 }
 
-// parseDataFieldLength reads the 4-byte length field and returns the slice of
-// packet bytes that the CRC is calculated over (CodecID through NumData2).
 func parseDataFieldLength(r *reader.Reader, fullData []byte) ([]byte, error) {
 	length, err := r.ReadUint32()
 	if err != nil {
@@ -116,6 +112,13 @@ func parseDataFieldLength(r *reader.Reader, fullData []byte) ([]byte, error) {
 	end := r.Offset + int(length)
 	if end > len(fullData) {
 		return nil, fmt.Errorf("data field length %d exceeds packet size %d", length, len(fullData))
+	}
+	expectedPacketSize := end + 4 // data field end + 4-byte CRC field
+	if expectedPacketSize != len(fullData) {
+		return nil, fmt.Errorf(
+			"packet size mismatch: data field length %d implies %d bytes total, got %d",
+			length, expectedPacketSize, len(fullData),
+		)
 	}
 	return fullData[r.Offset:end], nil
 }
